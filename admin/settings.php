@@ -339,42 +339,98 @@ function grs_connect_webhook() {
 add_action( 'admin_post_grs_connect_webhook', 'grs_connect_webhook' );
 
 /**
- * Emails: send a test of one email to the current user, using the latest
- * order, or made-up details if there are none yet.
+ * A made-up order for previews and tests: up to three real items from the
+ * first type for sale (with their pictures), a sample customer and address.
+ * It is a hidden pending post; delete it when done.
+ *
+ * @param string $email Customer email to use.
+ * @return int Order ID.
+ */
+function grs_sample_order( $email ) {
+	$order = wp_insert_post( array( 'post_type' => GRS_ORDER, 'post_status' => 'grs-pending', 'post_title' => 'Email sample' ) );
+	$types = grs_sellable_types();
+	$items = $types ? get_posts( array( 'post_type' => $types[0], 'numberposts' => 3, 'orderby' => 'menu_order', 'order' => 'ASC' ) ) : array();
+	$lines = array();
+	$sub   = 0;
+	$qty   = array( 2, 1, 3 );
+	foreach ( $items as $i => $item ) {
+		$unit    = grs_base_price( $item->ID );
+		$thumb   = get_post_thumbnail_id( $item->ID );
+		$lines[] = array(
+			'id'        => $item->ID,
+			'type'      => $item->post_type,
+			'name'      => get_the_title( $item ),
+			'opts'      => array(),
+			'options'   => '',
+			'qty'       => $qty[ $i ],
+			'unit'      => $unit,
+			'total'     => $unit * $qty[ $i ],
+			'image_big' => $thumb ? (string) wp_get_attachment_image_url( $thumb, 'medium' ) : '',
+		);
+		$sub += $unit * $qty[ $i ];
+	}
+	if ( ! $lines ) {
+		$lines[] = array( 'id' => 0, 'type' => '', 'name' => __( 'Example item', 'grow-shop' ), 'opts' => array(), 'options' => '', 'qty' => 2, 'unit' => 250, 'total' => 500 );
+		$sub     = 500;
+	}
+	$zones    = (array) grs_get( 'shipping', 'zones' );
+	$method   = $zones && ! empty( $zones[0]['methods'] ) ? $zones[0]['methods'][0] : array( 'name' => __( 'Postage', 'grow-shop' ), 'type' => 'flat', 'amount' => 0, 'bands' => array(), 'free_over' => 0 );
+	$count    = array_sum( wp_list_pluck( $lines, 'qty' ) );
+	$shipping = grs_method_cost( $method, $count, $sub );
+	grs_save_order_data(
+		$order,
+		array_merge(
+			grs_order_data( $order ),
+			array(
+				'lines'       => $lines,
+				'subtotal'    => $sub,
+				'shipping'    => $shipping,
+				'total'       => $sub + $shipping,
+				'method_name' => $method['name'],
+				'zone_name'   => $zones ? $zones[0]['name'] : '',
+				'customer'    => array( 'name' => 'Sam Example', 'email' => $email, 'phone' => '' ),
+				'address'     => array( 'name' => 'Sam Example', 'line1' => '1 Example Street', 'city' => 'Keswick', 'postal_code' => 'CA12 5AA', 'country' => 'GB' ),
+				'tracking'    => 'AB123456789GB',
+				'last_refund' => $sub + $shipping,
+			)
+		)
+	);
+	update_post_meta( $order, '_grs_number', grs_get( 'general', 'prefix' ) . (int) get_option( 'grow_shop_next_number', 1001 ) );
+	return $order;
+}
+
+/**
+ * Emails: preview one email in the browser (nothing is sent), or send a
+ * test to the current user. Preview always uses a made-up order; the test
+ * uses the latest order, or a made-up one if there isn't one yet.
  */
 function grs_test_email() {
 	grs_admin_check( 'grs_test_email' );
-	$type  = isset( $_POST['type'] ) ? sanitize_key( wp_unslash( $_POST['type'] ) ) : 'confirmation';
-	$to    = wp_get_current_user()->user_email;
-	$last  = get_posts( array( 'post_type' => GRS_ORDER, 'post_status' => array_keys( grs_statuses() ), 'numberposts' => 1, 'fields' => 'ids' ) );
-	$temp  = 0;
-	$order = $last ? $last[0] : 0;
-	if ( ! $order ) {
-		$temp  = wp_insert_post( array( 'post_type' => GRS_ORDER, 'post_status' => 'grs-pending', 'post_title' => 'Email test' ) );
-		$order = $temp;
-		$types = grs_sellable_types();
-		$item  = $types ? get_posts( array( 'post_type' => $types[0], 'numberposts' => 1 ) ) : array();
-		$name  = $item ? get_the_title( $item[0] ) : __( 'Example item', 'grow-shop' );
-		grs_save_order_data(
-			$order,
-			array_merge(
-				grs_order_data( $order ),
-				array(
-					'lines'       => array( array( 'id' => 0, 'type' => '', 'name' => $name, 'opts' => array(), 'options' => '', 'qty' => 2, 'unit' => 250, 'total' => 500 ) ),
-					'subtotal'    => 500,
-					'shipping'    => 500,
-					'total'       => 1000,
-					'method_name' => __( 'Royal Mail', 'grow-shop' ),
-					'customer'    => array( 'name' => 'Sam Example', 'email' => $to, 'phone' => '' ),
-					'address'     => array( 'name' => 'Sam Example', 'line1' => '1 Example Street', 'city' => 'Keswick', 'postal_code' => 'CA12 5AA', 'country' => 'GB' ),
-					'tracking'    => 'AB123456789GB',
-					'last_refund' => 1000,
-				)
-			)
-		);
-		update_post_meta( $order, '_grs_number', grs_get( 'general', 'prefix' ) . '1000' );
+	$type = isset( $_POST['type'] ) ? sanitize_key( wp_unslash( $_POST['type'] ) ) : 'confirmation';
+	$type = isset( grs_email_types()[ $type ] ) ? $type : 'confirmation';
+	$to   = wp_get_current_user()->user_email;
+
+	if ( isset( $_POST['preview'] ) ) {
+		$order = grs_sample_order( 'sam@example.com' );
+		$tpl   = grs_get( 'emails', 'templates' )[ $type ];
+		$html  = grs_email_html( grs_fill( (string) $tpl['body'], $order, true ), 'new_order' === $type );
+		$subj  = wp_strip_all_tags( grs_fill( (string) $tpl['subject'], $order, false ) );
+		wp_delete_post( $order, true );
+		nocache_headers();
+		header( 'Content-Type: text/html; charset=utf-8' );
+		// A thin bar above the email saying what it is; the email itself is untouched.
+		$bar = '<div style="font:13px/1.5 -apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif;background:#1d2327;color:#f0f0f1;padding:10px 16px;">'
+			. '<strong>' . esc_html__( 'Preview', 'grow-shop' ) . '</strong> &middot; ' . esc_html( grs_email_types()[ $type ][0] ) . ' &middot; '
+			. esc_html__( 'Subject:', 'grow-shop' ) . ' ' . esc_html( $subj ) . ' &middot; '
+			. esc_html__( 'Made-up order, nothing was sent.', 'grow-shop' ) . '</div>';
+		echo preg_replace( '/<body([^>]*)>/i', '<body$1>' . $bar, $html, 1 ); // phpcs:ignore WordPress.Security.EscapeOutput -- built and escaped above and in grs_fill().
+		exit;
 	}
-	$ok = grs_send_email( $type, $order, $to );
+
+	$last  = get_posts( array( 'post_type' => GRS_ORDER, 'post_status' => array_keys( grs_statuses() ), 'numberposts' => 1, 'fields' => 'ids' ) );
+	$temp  = $last ? 0 : grs_sample_order( $to );
+	$order = $last ? $last[0] : $temp;
+	$ok    = grs_send_email( $type, $order, $to );
 	if ( $temp ) {
 		wp_delete_post( $temp, true );
 	}
@@ -815,7 +871,7 @@ function grs_tab_emails() {
  */
 function grs_email_tools() {
 	?>
-	<h2><?php esc_html_e( 'Send a test', 'grow-shop' ); ?></h2>
+	<h2><?php esc_html_e( 'Preview or send a test', 'grow-shop' ); ?></h2>
 	<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 		<?php wp_nonce_field( 'grs_test_email' ); ?>
 		<input type="hidden" name="action" value="grs_test_email">
@@ -824,8 +880,9 @@ function grs_email_tools() {
 				<option value="<?php echo esc_attr( $type ); ?>"><?php echo esc_html( $info[0] ); ?></option>
 			<?php endforeach; ?>
 		</select>
+		<button type="submit" name="preview" value="1" class="button button-primary" formtarget="_blank"><?php esc_html_e( 'Preview', 'grow-shop' ); ?></button>
 		<?php submit_button( __( 'Send to me', 'grow-shop' ), 'secondary', 'submit', false ); ?>
-		<p class="description"><?php esc_html_e( 'Uses the latest order, or made-up details if there isn\'t one. Save any changes first.', 'grow-shop' ); ?></p>
+		<p class="description"><?php esc_html_e( 'Preview opens the email in a new tab with a made-up order, and sends nothing. Send to me emails it to you, using the latest order (or made-up details if there isn\'t one). Save any changes first.', 'grow-shop' ); ?></p>
 	</form>
 	<?php
 }

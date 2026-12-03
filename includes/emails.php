@@ -163,28 +163,49 @@ function grs_fill( $text, $id, $html ) {
 }
 
 /**
- * The items table for emails.
+ * The items table for emails: a small picture of each item (so the shop
+ * can see at a glance what to pick and the customer sees what they
+ * bought), its name, options, quantity and price, then the totals.
+ * Turn the pictures off with the `grow_shop_email_thumbnails` filter.
  *
  * @param array $data Order data.
  * @return string
  */
 function grs_items_table( $data ) {
-	$td  = 'padding:8px 0;border-bottom:1px solid #e6e6e6;vertical-align:top;';
-	$out = '<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;margin:4px 0;">';
+	$thumbs = (bool) apply_filters( 'grow_shop_email_thumbnails', true, $data );
+	$td     = 'padding:12px 0;border-bottom:1px solid #e6e1d8;vertical-align:middle;';
+	$out    = '<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;margin:8px 0 4px;">';
 	foreach ( $data['lines'] as $line ) {
-		$out .= '<tr><td style="' . $td . '">' . esc_html( $line['name'] );
-		if ( $line['options'] ) {
-			$out .= '<br><span style="color:#777;font-size:13px;">' . esc_html( $line['options'] ) . '</span>';
+		$out .= '<tr>';
+		if ( $thumbs ) {
+			$img = (string) ( $line['image_big'] ?? '' );
+			if ( '' === $img && ! empty( $line['id'] ) && get_post_thumbnail_id( $line['id'] ) ) {
+				$img = (string) wp_get_attachment_image_url( get_post_thumbnail_id( $line['id'] ), 'medium' );
+			}
+			$out .= '<td style="' . $td . 'width:76px;padding-right:14px;">';
+			$out .= $img
+				? '<img src="' . esc_url( $img ) . '" width="64" alt="" style="display:block;width:64px;max-width:64px;height:auto;border:0;">'
+				: '<span style="display:block;width:64px;height:64px;background:#e6e1d8;"></span>';
+			$out .= '</td>';
 		}
-		$out .= '</td><td style="' . $td . 'text-align:center;white-space:nowrap;padding:8px 12px;">' . (int) $line['qty'] . ' &times; ' . esc_html( grs_money( $line['unit'], false ) ) . '</td>';
-		$out .= '<td style="' . $td . 'text-align:right;white-space:nowrap;">' . esc_html( grs_money( $line['total'], false ) ) . '</td></tr>';
+		$out .= '<td style="' . $td . '"><span style="font-weight:600;">' . esc_html( $line['name'] ) . '</span>';
+		if ( $line['options'] ) {
+			$out .= '<br><span style="color:#7a7268;font-size:13px;">' . esc_html( $line['options'] ) . '</span>';
+		}
+		$out .= '<br><span style="color:#7a7268;font-size:13px;">' . (int) $line['qty'] . ' &times; ' . esc_html( grs_money( $line['unit'], false ) ) . '</span></td>';
+		$out .= '<td style="' . $td . 'text-align:right;white-space:nowrap;padding-left:12px;">' . esc_html( grs_money( $line['total'], false ) ) . '</td></tr>';
 	}
+	$span = $thumbs ? 2 : 1;
 	$sum  = 'padding:6px 0;text-align:right;';
-	$out .= '<tr><td colspan="2" style="' . $sum . '">' . esc_html__( 'Items', 'grow-shop' ) . '</td><td style="' . $sum . '">' . esc_html( grs_money( $data['subtotal'], false ) ) . '</td></tr>';
-	$out .= '<tr><td colspan="2" style="' . $sum . '">' . esc_html( $data['method_name'] ? $data['method_name'] : __( 'Postage', 'grow-shop' ) ) . '</td><td style="' . $sum . '">' . esc_html( $data['shipping'] ? grs_money( $data['shipping'], false ) : __( 'Free', 'grow-shop' ) ) . '</td></tr>';
-	$out .= '<tr><td colspan="2" style="' . $sum . 'font-weight:bold;">' . esc_html__( 'Total', 'grow-shop' ) . '</td><td style="' . $sum . 'font-weight:bold;">' . esc_html( grs_money( $data['total'], false ) ) . '</td></tr>';
+	$row  = function ( $label, $value, $bold = false ) use ( $span, $sum ) {
+		$b = $bold ? 'font-weight:bold;font-size:16px;padding-top:10px;' : '';
+		return '<tr><td colspan="' . $span . '" style="' . $sum . $b . '">' . esc_html( $label ) . '</td><td style="' . $sum . $b . 'padding-left:12px;white-space:nowrap;">' . esc_html( $value ) . '</td></tr>';
+	};
+	$out .= $row( __( 'Items', 'grow-shop' ), grs_money( $data['subtotal'], false ) );
+	$out .= $row( $data['method_name'] ? $data['method_name'] : __( 'Postage', 'grow-shop' ), $data['shipping'] ? grs_money( $data['shipping'], false ) : __( 'Free', 'grow-shop' ) );
+	$out .= $row( __( 'Total', 'grow-shop' ), grs_money( $data['total'], false ), true );
 	if ( $data['refunded'] ) {
-		$out .= '<tr><td colspan="2" style="' . $sum . '">' . esc_html__( 'Refunded', 'grow-shop' ) . '</td><td style="' . $sum . '">-' . esc_html( grs_money( $data['refunded'], false ) ) . '</td></tr>';
+		$out .= $row( __( 'Refunded', 'grow-shop' ), '-' . grs_money( $data['refunded'], false ) );
 	}
 	$out .= '</table>';
 	return $out;
